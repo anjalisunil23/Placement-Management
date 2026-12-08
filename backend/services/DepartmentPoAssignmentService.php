@@ -190,6 +190,42 @@ final class DepartmentPoAssignmentService
         );
     }
 
+    /**
+     * @param list<string> $userIds
+     * @return array{added: int, errors: list<array{userId: string, message: string}>}
+     */
+    public function assignMany(string $departmentId, array $userIds, ?string $designation = null): array
+    {
+        $added = 0;
+        $errors = [];
+        $seen = [];
+
+        foreach ($userIds as $rawId) {
+            $uid = trim((string) $rawId);
+            if ($uid === '') {
+                continue;
+            }
+            $oid = (string) (Security::toObjectId($uid) ?? '');
+            if ($oid === '' || isset($seen[$oid])) {
+                continue;
+            }
+            $seen[$oid] = true;
+
+            try {
+                $this->assign($departmentId, $uid, $designation);
+                $added++;
+            } catch (\InvalidArgumentException|\RuntimeException $e) {
+                $errors[] = ['userId' => $uid, 'message' => $e->getMessage()];
+            }
+        }
+
+        if ($added === 0 && $errors !== []) {
+            throw new \RuntimeException($errors[0]['message']);
+        }
+
+        return ['added' => $added, 'errors' => $errors];
+    }
+
     public function unassign(string $departmentId, string $userId): void
     {
         $deptId = (string) (Security::toObjectId($departmentId) ?? '');

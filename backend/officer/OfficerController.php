@@ -1549,7 +1549,7 @@ final class OfficerController
     /**
      * PUT /api/officer/department-placement-officer
      * HOD only — assign another staff member as placement officer for their department.
-     * Body: { userId }
+     * Body: { userId } or { userIds: string[] }
      */
     public function assignDepartmentPlacementOfficer(): void
     {
@@ -1561,30 +1561,63 @@ final class OfficerController
         }
 
         $input = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
-        $userId = trim((string) ($input['userId'] ?? ''));
-        if ($userId === '') {
-            Response::error('userId is required.', 422);
+        $userIds = [];
+        if (!empty($input['userIds']) && is_array($input['userIds'])) {
+            foreach ($input['userIds'] as $raw) {
+                $uid = trim((string) $raw);
+                if ($uid !== '') {
+                    $userIds[] = $uid;
+                }
+            }
         }
-        if ((string) Security::toObjectId($userId) === (string) Security::toObjectId((string) ($user['_id'] ?? ''))) {
-            Response::error('You already have placement officer access as HOD. Assign another staff member.', 422);
+        $single = trim((string) ($input['userId'] ?? ''));
+        if ($single !== '') {
+            $userIds[] = $single;
+        }
+        $userIds = array_values(array_unique($userIds));
+        if ($userIds === []) {
+            Response::error('userId or userIds is required.', 422);
         }
 
+        $hodId = (string) Security::toObjectId((string) ($user['_id'] ?? ''));
+        $userIds = array_values(array_filter(
+            $userIds,
+            static fn (string $uid): bool => (string) Security::toObjectId($uid) !== $hodId
+        ));
+        if ($userIds === []) {
+            Response::error('You already have placement officer access as HOD. Assign other staff members.', 422);
+        }
+
+        $designation = isset($input['designation']) ? (string) $input['designation'] : null;
+        $svc = new \PMS\Services\DepartmentPoAssignmentService();
+
         try {
-            (new \PMS\Services\DepartmentPoAssignmentService())->assign(
-                $deptId,
-                $userId,
-                isset($input['designation']) ? (string) $input['designation'] : null
-            );
+            $result = count($userIds) > 1
+                ? $svc->assignMany($deptId, $userIds, $designation)
+                : null;
+            if ($result === null) {
+                $svc->assign($deptId, $userIds[0], $designation);
+                $result = ['added' => 1, 'errors' => []];
+            }
         } catch (\InvalidArgumentException $e) {
             Response::error($e->getMessage(), 422);
         } catch (\RuntimeException $e) {
             Response::error($e->getMessage(), 409);
         }
 
-        Response::success(
-            (new \PMS\Services\DepartmentPoAssignmentService())->currentForDepartment($deptId),
-            'Placement officer added. They will see the placement officer dashboard after signing in again.'
-        );
+        $added = (int) ($result['added'] ?? 0);
+        $errCount = count($result['errors'] ?? []);
+        $msg = $added === 1
+            ? 'Placement officer added. They will see the placement officer dashboard after signing in again.'
+            : "{$added} placement officers added.";
+        if ($errCount > 0) {
+            $msg .= " {$errCount} could not be assigned.";
+        }
+
+        $payload = $svc->currentForDepartment($deptId);
+        $payload['assignResult'] = $result;
+
+        Response::success($payload, $msg);
     }
 
     /**

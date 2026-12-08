@@ -214,7 +214,7 @@ final class Collections
             self::PLACEMENT_OFFICERS => [
                 '_id'          => 'ObjectId',
                 'userId'       => 'ObjectId',
-                'departmentId' => 'ObjectId (unique — one placement officer per department)',
+                'departmentId' => 'ObjectId (multiple officers per department allowed)',
                 'designation'  => 'string',
                 'createdAt'    => 'UTCDateTime',
                 'updatedAt'    => 'UTCDateTime',

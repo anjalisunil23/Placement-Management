@@ -264,10 +264,9 @@
             </div>
             <div class="modal-body">
               <label class="form-label small fw-semibold" for="hodPoStaffSelect">Staff in your department</label>
-              <select class="form-select" id="hodPoStaffSelect">
-                <option value="">Select staff…</option>
+              <select class="form-select" id="hodPoStaffSelect" multiple size="8" aria-describedby="hodPoStaffHelp">
               </select>
-              <p class="small text-muted-2 mt-2 mb-0">They will see the placement officer dashboard after signing in again. You remain HOD.</p>
+              <p class="small text-muted-2 mt-2 mb-0" id="hodPoStaffHelp">Select one or more staff (Ctrl+click / tap to multi-select). They will see the placement officer dashboard after signing in again. You remain HOD.</p>
             </div>
             <div class="modal-footer">
               <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
@@ -456,7 +455,7 @@ window.__phLoadDashExtras = function loadDashboardExtras(role) {
   const apiScripts = [];
   if (needManage) {
     apiScripts.push('js/admin-api.js?v=20260724one');
-    apiScripts.push('js/officer-api.js?v=20260724hodassign');
+    apiScripts.push('js/officer-api.js?v=20261208multiplo');
     apiScripts.push('js/staff-api.js?v=20260724one');
   }
   if (needHiring) apiScripts.push('js/hiring-overview-page.js?v=20261003hiringco');
@@ -792,35 +791,38 @@ async function initHodAssignPo() {
     if (select) {
       const staff = Array.isArray(data.staff) ? data.staff : [];
       select.innerHTML = staff.length
-        ? `<option value="">Select staff…</option>${staff.map(s =>
+        ? staff.map(s =>
             `<option value="${s.userId}">${s.name || 'Staff'}${s.email ? ` (${s.email})` : ''}${s.designation ? ` — ${s.designation}` : ''}</option>`
-          ).join('')}`
-        : '<option value="">No eligible staff left in this department</option>';
-      select.value = '';
+          ).join('')
+        : '<option value="" disabled>No eligible staff left in this department</option>';
+      Array.from(select.options).forEach(o => { o.selected = false; });
     }
-
-    card.querySelectorAll('.hodRemovePoBtn').forEach(btn => {
-      btn.addEventListener('click', async () => {
-        const uid = btn.getAttribute('data-user-id') || '';
-        const name = btn.getAttribute('data-name') || 'this officer';
-        if (!(await confirmAction({
-          title: 'Remove placement officer',
-          message: `Remove ${name} as placement officer? They will return to staff access. You keep HOD placement access.`,
-          confirmText: 'Remove',
-          variant: 'warning',
-        }))) return;
-        const res = await OfficerApi.unassignDepartmentPlacementOfficer(uid);
-        if (!res?.success) {
-          toast(res?.message || 'Could not remove placement officer.', 'error');
-          return;
-        }
-        toast(res.message || 'Placement officer removed.', 'success');
-        await paint();
-      });
-    });
   };
 
   await paint();
+
+  if (card.dataset.hodPoBound !== '1') {
+    card.dataset.hodPoBound = '1';
+    card.addEventListener('click', async (ev) => {
+      const btn = ev.target.closest('.hodRemovePoBtn');
+      if (!btn || !card.contains(btn)) return;
+      const uid = btn.getAttribute('data-user-id') || '';
+      const name = btn.getAttribute('data-name') || 'this officer';
+      if (!(await confirmAction({
+        title: 'Remove placement officer',
+        message: `Remove ${name} as placement officer? They will return to staff access. You keep HOD placement access.`,
+        confirmText: 'Remove',
+        variant: 'warning',
+      }))) return;
+      const res = await OfficerApi.unassignDepartmentPlacementOfficer(uid);
+      if (!res?.success) {
+        toast(res?.message || 'Could not remove placement officer.', 'error');
+        return;
+      }
+      toast(res.message || 'Placement officer removed.', 'success');
+      await paint();
+    });
+  }
 
   assignBtn?.addEventListener('click', () => {
     if (!modalEl || typeof bootstrap === 'undefined') return;
@@ -828,13 +830,15 @@ async function initHodAssignPo() {
   });
 
   confirmBtn?.addEventListener('click', async () => {
-    const userId = String(select?.value || '').trim();
-    if (!userId) {
-      toast('Select a staff member.', 'warn');
+    const userIds = select
+      ? [...select.selectedOptions].map(o => String(o.value || '').trim()).filter(Boolean)
+      : [];
+    if (!userIds.length) {
+      toast('Select at least one staff member.', 'warn');
       return;
     }
     confirmBtn.disabled = true;
-    const res = await OfficerApi.assignDepartmentPlacementOfficer(userId);
+    const res = await OfficerApi.assignDepartmentPlacementOfficers(userIds);
     confirmBtn.disabled = false;
     if (!res?.success) {
       toast(res?.message || 'Could not assign placement officer.', 'error');

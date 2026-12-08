@@ -667,9 +667,25 @@ const OfficerApi = {
   },
 
   async assignDepartmentPlacementOfficer(userId) {
+    const uid = String(userId || '').trim();
     const res = await api('/officer/department-placement-officer', {
       method: 'PUT',
-      body: { userId },
+      body: uid ? { userId: uid } : {},
+    });
+    return res;
+  },
+
+  async assignDepartmentPlacementOfficers(userIds) {
+    const ids = (Array.isArray(userIds) ? userIds : [])
+      .map((id) => String(id || '').trim())
+      .filter(Boolean);
+    if (!ids.length) {
+      return { success: false, message: 'Select at least one staff member.' };
+    }
+    const body = ids.length === 1 ? { userId: ids[0] } : { userIds: ids };
+    const res = await api('/officer/department-placement-officer', {
+      method: 'PUT',
+      body,
     });
     return res;
   },
