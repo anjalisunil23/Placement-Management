@@ -11,24 +11,33 @@ use PMS\Models\UserModel;
 use PMS\Utils\Security;
 
 /**
- * Assign / replace the department placement officer (used by admin and HOD).
+ * Assign department placement officers (used by admin and HOD).
  * HOD keeps PO dashboard via designation elevation even without a placement_officers row.
  */
 final class DepartmentPoAssignmentService
 {
     /**
-     * @return array{departmentId: string, departmentName: string, officer: ?array<string, mixed>}
+     * @return array{
+     *   departmentId: string,
+     *   departmentName: string,
+     *   officers: list<array<string, mixed>>,
+     *   officer: ?array<string, mixed>
+     * }
      */
     public function currentForDepartment(string $departmentId): array
     {
         $deptId = (string) (Security::toObjectId($departmentId) ?? '');
         $dept = $deptId !== '' ? (new \PMS\Models\DepartmentModel())->findById($deptId) : null;
-        $profile = $deptId !== '' ? (new PlacementOfficerModel())->findByDepartment($deptId) : null;
-        $officer = null;
-        if ($profile) {
+        $officers = [];
+        $userModel = new UserModel();
+
+        foreach ((new PlacementOfficerModel())->findAllByDepartment($deptId) as $profile) {
             $userId = (string) ($profile['userId'] ?? '');
-            $user = $userId !== '' ? (new UserModel())->findById($userId) : null;
-            $officer = [
+            $user = $userId !== '' ? $userModel->findById($userId) : null;
+            if (!$user || (string) ($user['role'] ?? '') !== 'placement_officer') {
+                continue;
+            }
+            $officers[] = [
                 'userId'      => $userId,
                 'name'        => (string) ($user['name'] ?? ''),
                 'email'       => (string) ($user['email'] ?? ''),
@@ -36,10 +45,13 @@ final class DepartmentPoAssignmentService
             ];
         }
 
+        usort($officers, static fn ($a, $b) => strcasecmp((string) $a['name'], (string) $b['name']));
+
         return [
             'departmentId'   => $deptId,
             'departmentName' => (string) ($dept['name'] ?? $dept['code'] ?? ''),
-            'officer'        => $officer,
+            'officers'       => $officers,
+            'officer'        => $officers[0] ?? null,
         ];
     }
 
@@ -55,6 +67,14 @@ final class DepartmentPoAssignmentService
             return [];
         }
 
+        $assignedInDept = [];
+        foreach ((new PlacementOfficerModel())->findAllByDepartment($deptId) as $profile) {
+            $uid = (string) (Security::toObjectId((string) ($profile['userId'] ?? '')) ?? '');
+            if ($uid !== '') {
+                $assignedInDept[$uid] = true;
+            }
+        }
+
         $userModel = new UserModel();
         $exclude = (string) (Security::toObjectId($excludeUserId) ?? $excludeUserId);
         $rows = [];
@@ -64,7 +84,11 @@ final class DepartmentPoAssignmentService
             if ($userId === '') {
                 continue;
             }
-            if ($exclude !== '' && (string) Security::toObjectId($userId) === $exclude) {
+            $userOid = (string) (Security::toObjectId($userId) ?? '');
+            if ($userOid !== '' && isset($assignedInDept[$userOid])) {
+                continue;
+            }
+            if ($exclude !== '' && $userOid === $exclude) {
                 continue;
             }
             $user = $userModel->findById($userId);
@@ -75,7 +99,6 @@ final class DepartmentPoAssignmentService
             if (!in_array($role, ['staff', 'placement_officer'], true)) {
                 continue;
             }
-            // Skip other HODs — they already have PO access via designation.
             if (AuthMiddleware::isHod($user) || HodDetection::designationLooksLikeHod((string) ($staff['designation'] ?? ''))) {
               continue;
             }
@@ -95,7 +118,7 @@ final class DepartmentPoAssignmentService
     }
 
     /**
-     * Promote staff (or reassign existing PO) as the department placement officer.
+     * Promote staff as a department placement officer (does not remove existing officers).
      *
      * @throws \InvalidArgumentException|\RuntimeException
      */
@@ -141,7 +164,7 @@ final class DepartmentPoAssignmentService
             ]);
 
             try {
-                $this->replaceDepartmentOfficer($deptId, $uid, $designation ?? (string) ($staffProfile['designation'] ?? 'Placement Officer'));
+                $this->addDepartmentOfficer($deptId, $uid, $designation ?? (string) ($staffProfile['designation'] ?? 'Placement Officer'));
             } catch (\Throwable $e) {
                 $userModel->updateUser($uid, ['role' => 'staff']);
                 throw $e;
@@ -160,44 +183,46 @@ final class DepartmentPoAssignmentService
             throw new \RuntimeException('This placement officer is already assigned to another department.');
         }
 
-        $this->replaceDepartmentOfficer(
+        $this->addDepartmentOfficer(
             $deptId,
             $uid,
             $designation ?? (string) ($existingUser['designation'] ?? $staffProfile['designation'] ?? 'Placement Officer')
         );
     }
 
-    public function unassign(string $departmentId): void
+    public function unassign(string $departmentId, string $userId): void
     {
         $deptId = (string) (Security::toObjectId($departmentId) ?? '');
-        if ($deptId === '') {
-            return;
+        $uid = (string) (Security::toObjectId($userId) ?? '');
+        if ($deptId === '' || $uid === '') {
+            throw new \InvalidArgumentException('Valid department and user are required.');
         }
+
         $poModel = new PlacementOfficerModel();
-        $existing = $poModel->findByDepartment($deptId);
-        if (!$existing) {
+        if (!$poModel->deleteByDepartmentAndUser($deptId, $uid)) {
             return;
         }
-        $userId = (string) ($existing['userId'] ?? '');
-        $poModel->deleteByDepartment($deptId);
-        if ($userId !== '') {
-            $this->demoteToStaff($userId, $deptId);
-        }
+
+        $this->demoteToStaff($uid, $deptId);
     }
 
-    private function replaceDepartmentOfficer(string $deptId, string $userId, string $designation): void
+    private function addDepartmentOfficer(string $deptId, string $userId, string $designation): void
     {
         $poModel = new PlacementOfficerModel();
-        $existingDept = $poModel->findByDepartment($deptId);
-        if ($existingDept && (string) Security::toObjectId((string) ($existingDept['userId'] ?? '')) !== (string) Security::toObjectId($userId)) {
-            $replacedUserId = (string) ($existingDept['userId'] ?? '');
-            $poModel->deleteByDepartment($deptId);
-            if ($replacedUserId !== '') {
-                $this->demoteToStaff($replacedUserId, $deptId);
+        $uid = (string) (Security::toObjectId($userId) ?? '');
+
+        foreach ($poModel->findAllByDepartment($deptId) as $profile) {
+            if ((string) Security::toObjectId((string) ($profile['userId'] ?? '')) === $uid) {
+                return;
             }
         }
 
-        if (!$poModel->findByUserId($userId)) {
+        $existingUser = $poModel->findByUserId($userId);
+        if ($existingUser && (string) Security::toObjectId((string) ($existingUser['departmentId'] ?? '')) !== $deptId) {
+            throw new \RuntimeException('This placement officer is already assigned to another department.');
+        }
+
+        if (!$existingUser) {
             $poModel->createProfile($userId, [
                 'departmentId' => $deptId,
                 'designation'  => $designation !== '' ? $designation : 'Placement Officer',
@@ -212,9 +237,9 @@ final class DepartmentPoAssignmentService
         if ($user === null) {
             return;
         }
-        // HOD keeps staff role + PO dashboard via designation elevation.
         if (AuthMiddleware::isHod($user)) {
             (new PlacementOfficerModel())->deleteByUserId($userId);
+
             return;
         }
         if (($user['role'] ?? '') !== 'placement_officer') {

@@ -33,8 +33,11 @@
     async function load() {
       const res = await PMS.get('/admin/departments');
       document.getElementById('tbl').innerHTML = res.data.map(d => {
-        const officer = d.placementOfficer
-          ? `${d.placementOfficer.name} (${d.placementOfficer.email})`
+        const officers = Array.isArray(d.placementOfficers) && d.placementOfficers.length
+          ? d.placementOfficers
+          : (d.placementOfficer ? [d.placementOfficer] : []);
+        const officer = officers.length
+          ? officers.map(o => `${o.name} (${o.email})`).join('<br>')
           : '<span class="text-muted">— unassigned —</span>';
         return `
         <tr><td>${d.name}</td><td>${d.code}</td><td>${officer}</td>

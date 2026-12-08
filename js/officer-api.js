@@ -674,8 +674,13 @@ const OfficerApi = {
     return res;
   },
 
-  async unassignDepartmentPlacementOfficer() {
-    const res = await api('/officer/department-placement-officer', { method: 'DELETE' });
+  async unassignDepartmentPlacementOfficer(userId) {
+    const uid = String(userId || '').trim();
+    const res = await api(
+      '/officer/department-placement-officer'
+        + (uid ? `?userId=${encodeURIComponent(uid)}` : ''),
+      { method: 'DELETE', body: uid ? { userId: uid } : undefined }
+    );
     return res;
   },
 

@@ -607,19 +607,22 @@ final class JobPostApprovalService
         if ($departmentId === '') {
             return;
         }
-        $officerProfile = (new PlacementOfficerModel())->findByDepartment($departmentId);
-        $officerUserId = (string) ($officerProfile['userId'] ?? '');
-        if ($officerUserId === '' || !Security::isValidId($officerUserId)) {
-            return;
+        $notified = [];
+        foreach ((new PlacementOfficerModel())->findAllByDepartment($departmentId) as $officerProfile) {
+            $officerUserId = (string) ($officerProfile['userId'] ?? '');
+            if ($officerUserId === '' || !Security::isValidId($officerUserId) || isset($notified[$officerUserId])) {
+                continue;
+            }
+            $notified[$officerUserId] = true;
+            $this->notifications->notifyUser(
+                $officerUserId,
+                'job_post',
+                'Job post awaiting approval',
+                $message,
+                $metadata,
+                false
+            );
         }
-        $this->notifications->notifyUser(
-            $officerUserId,
-            'job_post',
-            'Job post awaiting approval',
-            $message,
-            $metadata,
-            false
-        );
     }
 
     /**

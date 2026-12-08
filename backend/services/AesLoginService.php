@@ -2795,11 +2795,6 @@ final class AesLoginService
             return $user;
         }
 
-        $existingDept = $poModel->findByDepartment($deptId);
-        if ($existingDept) {
-            $poModel->deleteByDepartment($deptId);
-        }
-
         $designation = trim((string) ($mapped['designation'] ?? ''));
         if ($designation === '') {
             $designation = 'Placement Officer';

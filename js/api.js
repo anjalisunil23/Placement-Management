@@ -3981,8 +3981,11 @@ const DepartmentStore = {
           name: String(d.name || '').trim(),
           code: String(d.code || '').trim().toUpperCase(),
           aesId: String(d.aesId || '').trim(),
-          hasOfficer: !!(d.hasOfficer || d.placementOfficer),
-          placementOfficer: d.placementOfficer || null,
+          hasOfficer: !!(d.hasOfficer || d.placementOfficer || (Array.isArray(d.placementOfficers) && d.placementOfficers.length)),
+          placementOfficers: Array.isArray(d.placementOfficers)
+            ? d.placementOfficers
+            : (d.placementOfficer ? [d.placementOfficer] : []),
+          placementOfficer: d.placementOfficer || (Array.isArray(d.placementOfficers) ? d.placementOfficers[0] : null) || null,
         }))
         .filter(d => d.name && d.code && !/^\d+$/.test(d.code));
 
@@ -4043,9 +4046,17 @@ const DepartmentStore = {
     toast(res.message || 'Could not delete department.', 'error');
     return false;
   },
-  async unassignOfficer(deptId) {
+  async unassignOfficer(deptId, userId) {
     if (!(await requireWriteSession())) return false;
-    const res = await api(`/admin/departments/${encodeURIComponent(deptId)}/placement-officer`, { method: 'DELETE' });
+    const uid = String(userId || '').trim();
+    if (!uid) {
+      toast('Select which placement officer to remove.', 'warn');
+      return false;
+    }
+    const res = await api(
+      `/admin/departments/${encodeURIComponent(deptId)}/placement-officer?userId=${encodeURIComponent(uid)}`,
+      { method: 'DELETE', body: { userId: uid } }
+    );
     if (res.success) { await this.fetch(); return true; }
     toast(res.message || 'Could not remove placement officer.', 'error');
     return false;

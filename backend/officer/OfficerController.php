@@ -1583,7 +1583,7 @@ final class OfficerController
 
         Response::success(
             (new \PMS\Services\DepartmentPoAssignmentService())->currentForDepartment($deptId),
-            'Placement officer assigned. They will see the placement officer dashboard after signing in again.'
+            'Placement officer added. They will see the placement officer dashboard after signing in again.'
         );
     }
 
@@ -1600,7 +1600,18 @@ final class OfficerController
             Response::error('Your department is not set. Contact admin.', 422);
         }
 
-        (new \PMS\Services\DepartmentPoAssignmentService())->unassign($deptId);
+        $input = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+        $userId = trim((string) ($input['userId'] ?? $_GET['userId'] ?? ''));
+        if ($userId === '') {
+            Response::error('userId is required.', 422);
+        }
+
+        try {
+            (new \PMS\Services\DepartmentPoAssignmentService())->unassign($deptId, $userId);
+        } catch (\InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
+        }
+
         Response::success(
             (new \PMS\Services\DepartmentPoAssignmentService())->currentForDepartment($deptId),
             'Placement officer unassigned. You retain placement officer access as HOD.'

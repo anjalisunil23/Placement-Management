@@ -784,31 +784,49 @@ function filterCompaniesList(list) {
   ]));
 }
 
+function deptPlacementOfficers(dept) {
+  if (Array.isArray(dept?.placementOfficers) && dept.placementOfficers.length) return dept.placementOfficers;
+  if (dept?.placementOfficer?.userId) return [dept.placementOfficer];
+  return [];
+}
+
 function renderDepartments() {
   const q = usersSearchQuery();
-  const list = !q ? departments : departments.filter(d => matchesUsersSearch([
-    d.name, d.code, d.placementOfficer?.name, d.placementOfficer?.email, departmentTypeLabel(d),
-  ]));
+  const list = !q ? departments : departments.filter(d => {
+    const officers = deptPlacementOfficers(d);
+    return matchesUsersSearch([
+      d.name, d.code, departmentTypeLabel(d),
+      ...officers.flatMap(o => [o.name, o.email]),
+    ]);
+  });
   document.getElementById('statDeptTotal').textContent = departments.length;
   document.getElementById('deptRows').innerHTML = list.length ? list.map(d => {
-    const po = d.placementOfficer;
+    const officers = deptPlacementOfficers(d);
+    const assignedIds = new Set(officers.map(o => String(o.userId || '')));
     const staffOptions = staffInDepartment(d.id, d.code)
+      .filter(s => !assignedIds.has(String(s.id || s.userId || '')))
       .map(s => `<option value="${s.id}">${s.name}</option>`).join('');
-    const assignLabel = po ? 'Change PO' : 'Assign';
     const assignUi = staffOptions
       ? `<select class="form-select form-select-sm d-inline-block" id="deptPoStaff-${d.id}" style="max-width:11rem"><option value="">Select staff…</option>${staffOptions}</select>
-         <button type="button" class="btn btn-sm btn-outline-primary" onclick="assignDeptStaffAsPo('${d.id}')">${assignLabel}</button>`
-      : '<span class="text-muted-2 small">Add staff first</span>';
-    const removePoBtn = po
-      ? `<button type="button" class="btn btn-sm btn-outline-warning ms-1" onclick="removeDeptPo('${d.id}', '${(po.name || '').replace(/'/g, "\\'")}')" title="Remove placement officer"><i class="bi bi-person-dash"></i></button>`
-      : '';
+         <button type="button" class="btn btn-sm btn-outline-primary" onclick="assignDeptStaffAsPo('${d.id}')">Add PO</button>`
+      : '<span class="text-muted-2 small">No eligible staff</span>';
+    const poCells = officers.length
+      ? officers.map(o => {
+          const safeName = String(o.name || '').replace(/'/g, "\\'");
+          const uid = String(o.userId || '');
+          return `<div class="d-flex flex-wrap align-items-center gap-1 mb-1">
+            <div class="small"><span class="fw-semibold">${o.name || 'Officer'}</span><div class="text-muted-2">${o.email || ''}</div></div>
+            <button type="button" class="btn btn-sm btn-outline-warning" onclick="removeDeptPo('${d.id}', '${uid}', '${safeName}')" title="Remove"><i class="bi bi-person-dash"></i></button>
+          </div>`;
+        }).join('')
+      : '<span class="text-muted-2">—</span>';
     return `
     <tr>
       <td><strong>${d.name}</strong></td>
       <td><span class="badge-soft primary">${d.code}</span></td>
       <td>${departmentTypeLabel(d)}</td>
-      <td>${po ? `<div class="small fw-semibold">${po.name}</div><div class="small text-muted-2">${po.email}</div>` : '<span class="text-muted-2">—</span>'}</td>
-      <td><div class="d-flex flex-wrap gap-1 align-items-center">${assignUi}${removePoBtn}</div></td>
+      <td>${poCells}</td>
+      <td><div class="d-flex flex-wrap gap-1 align-items-center">${assignUi}</div></td>
       <td>
         <div class="d-flex gap-1">
           <button class="btn btn-sm btn-outline-primary" onclick="openEditDept('${d.id}')"><i class="bi bi-pencil"></i></button>
@@ -877,7 +895,7 @@ async function openChangePoModalForDept(deptId) {
   openChangePoModal(dept.placementOfficer.userId);
 }
 
-async function removeDeptPo(deptId, poName) {
+async function removeDeptPo(deptId, userId, poName) {
   const confirmed = await confirmAction({
     title: 'Remove placement officer',
     message: `Remove ${poName} as placement officer? They will return to staff access.`,
@@ -886,7 +904,7 @@ async function removeDeptPo(deptId, poName) {
   });
   if (!confirmed) return;
   if (!(await requireWriteSession())) return;
-  const ok = await DepartmentStore.unassignOfficer(deptId);
+  const ok = await DepartmentStore.unassignOfficer(deptId, userId);
   if (!ok) return;
   toast('Placement officer removed.', 'success');
   await UserRegistry.fetch();
@@ -1101,14 +1119,19 @@ async function assignStaffAsPo(userId, expectedDeptId = '') {
   const u = UserRegistry.get(userId);
   if (!u) return;
   const dept = departments.find(d => d.id === (expectedDeptId || u.departmentId) || d.code === u.department);
+  const officers = dept ? deptPlacementOfficers(dept) : [];
   let message = `Assign ${u.name} as placement officer for ${dept?.name || u.department || 'their department'}?`;
-  if (dept?.hasOfficer) {
-    message += ' This will replace the current placement officer for that department.';
+  if (officers.some(o => String(o.userId) === String(userId))) {
+    toast('This staff member is already a placement officer for that department.', 'warn');
+    return;
+  }
+  if (officers.length) {
+    message += ` They will join ${officers.length} existing placement officer(s) for this department.`;
   }
   const confirmed = await confirmAction({
-    title: dept?.hasOfficer ? 'Change placement officer' : 'Assign placement officer',
+    title: 'Assign placement officer',
     message,
-    confirmText: dept?.hasOfficer ? 'Change officer' : 'Assign',
+    confirmText: 'Assign',
     variant: 'primary',
   });
   if (!confirmed) return;
@@ -1433,7 +1456,7 @@ function refreshDepartmentOptions(role) {
       return `<option value="${d.id}">${label}${suffix}</option>`;
     }).join('');
   hint.textContent = isOfficer
-    ? 'All departments are listed, including staff/support units. Each department can have only one placement officer.'
+    ? 'All departments are listed, including staff/support units. A department can have multiple placement officers.'
     : 'All departments are listed, including staff/support units.';
 }
 
@@ -1443,8 +1466,11 @@ async function loadDepartments() {
     id: d.id,
     name: d.name,
     code: d.code,
-    hasOfficer: !!(d.hasOfficer || d.placementOfficer),
-    placementOfficer: d.placementOfficer || null,
+    hasOfficer: !!(d.hasOfficer || d.placementOfficer || (Array.isArray(d.placementOfficers) && d.placementOfficers.length)),
+    placementOfficers: Array.isArray(d.placementOfficers)
+      ? d.placementOfficers
+      : (d.placementOfficer ? [d.placementOfficer] : []),
+    placementOfficer: d.placementOfficer || (Array.isArray(d.placementOfficers) ? d.placementOfficers[0] : null) || null,
   })).sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
   renderDepartments();
   return departments;

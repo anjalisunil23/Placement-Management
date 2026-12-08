@@ -28,11 +28,33 @@ class PlacementOfficerModel extends BaseModel
 
     public function findByDepartment(string $departmentId): ?array
     {
+        $profiles = $this->findAllByDepartment($departmentId, 1);
+
+        return $profiles[0] ?? null;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public function findAllByDepartment(string $departmentId, int $limit = 50): array
+    {
         $id = Security::toObjectId($departmentId);
         if ($id === null) {
-            return null;
+            return [];
         }
-        return $this->findOne(['departmentId' => $id]);
+
+        return $this->findAll(['departmentId' => $id], $limit);
+    }
+
+    public function deleteByDepartmentAndUser(string $departmentId, string $userId): bool
+    {
+        $deptId = Security::toObjectId($departmentId);
+        $uid = Security::toObjectId($userId);
+        if ($deptId === null || $uid === null) {
+            return false;
+        }
+
+        return $this->deleteMany(['departmentId' => $deptId, 'userId' => $uid]) > 0;
     }
 
     public function deleteByUserId(string $userId): bool
@@ -101,8 +123,9 @@ class PlacementOfficerModel extends BaseModel
             throw new \InvalidArgumentException('Valid departmentId is required.');
         }
 
-        if ($this->findByDepartment((string) $deptId)) {
-            throw new \RuntimeException('This department already has a placement officer. Each department can have only one.');
+        $userOid = Security::toObjectId($userId);
+        if ($userOid !== null && $this->findOne(['departmentId' => $deptId, 'userId' => $userOid]) !== null) {
+            throw new \RuntimeException('This staff member is already a placement officer for this department.');
         }
 
         if ($this->findByUserId($userId)) {

@@ -1101,12 +1101,6 @@ final class AdminController
 
         $po = new PlacementOfficerModel();
 
-        // If department already has an officer and it's not this user, replace assignment.
-        $existingDept = $po->findByDepartment($departmentId);
-        if ($existingDept && (string) ($existingDept['userId'] ?? '') !== (string) Security::toObjectId($userId)) {
-            $po->deleteByDepartment($departmentId);
-        }
-
         // If user already assigned to a different department, block.
         $existingUser = $po->findByUserId($userId);
         if ($existingUser && (string) ($existingUser['departmentId'] ?? '') !== (string) Security::toObjectId($departmentId)) {
@@ -1128,14 +1122,18 @@ final class AdminController
     public function unassignPlacementOfficer(string $departmentId): void
     {
         RBACMiddleware::requireAdmin();
-        $poModel = new PlacementOfficerModel();
-        $existing = $poModel->findByDepartment($departmentId);
-        if ($existing) {
-            $userId = (string) ($existing['userId'] ?? '');
-            $poModel->deleteByDepartment($departmentId);
-            if ($userId !== '') {
-                $this->demotePlacementOfficerToStaff($userId, $departmentId);
-            }
+        $userId = trim((string) ($_GET['userId'] ?? ''));
+        $input = json_decode(file_get_contents('php://input') ?: '{}', true) ?? [];
+        if ($userId === '') {
+            $userId = trim((string) ($input['userId'] ?? ''));
+        }
+        if ($userId === '') {
+            Response::error('userId is required.', 422);
+        }
+        try {
+            (new \PMS\Services\DepartmentPoAssignmentService())->unassign($departmentId, $userId);
+        } catch (\InvalidArgumentException $e) {
+            Response::error($e->getMessage(), 422);
         }
         Response::success(null, 'Placement officer unassigned.');
     }
@@ -1156,6 +1154,7 @@ final class AdminController
         $officerModel = new PlacementOfficerModel();
         $userModel = $this->userModel;
 
+        /** @var array<string, list<array<string, string>>> $assigned */
         $assigned = [];
         foreach ($officerModel->findAll([], 500) as $profile) {
             $rawDeptId = $profile['departmentId'] ?? '';
@@ -1168,7 +1167,7 @@ final class AdminController
             if ($user === null || (string) ($user['role'] ?? '') !== 'placement_officer') {
                 continue;
             }
-            $assigned[$deptId] = [
+            $assigned[$deptId][] = [
                 'userId' => (string) ($profile['userId'] ?? ''),
                 'name'   => $user['name'] ?? '',
                 'email'  => $user['email'] ?? '',
@@ -1179,9 +1178,11 @@ final class AdminController
             $oid = Security::toObjectId((string) ($dept['_id'] ?? ''));
             $id = $oid !== null ? (string) $oid : (string) ($dept['_id'] ?? '');
             $serialized = DocumentHelper::serialize($dept);
-            $po = $assigned[$id] ?? null;
-            $serialized['placementOfficer'] = $po;
-            $serialized['hasOfficer'] = $po !== null;
+            $officers = $assigned[$id] ?? [];
+            usort($officers, static fn ($a, $b) => strcasecmp((string) ($a['name'] ?? ''), (string) ($b['name'] ?? '')));
+            $serialized['placementOfficers'] = $officers;
+            $serialized['placementOfficer'] = $officers[0] ?? null;
+            $serialized['hasOfficer'] = $officers !== [];
             return $serialized;
         }, $model->findAll([], 500));
 
@@ -1227,8 +1228,8 @@ final class AdminController
     public function deleteDepartment(string $id): void
     {
         RBACMiddleware::requireAdmin();
-        if ((new PlacementOfficerModel())->findByDepartment($id)) {
-            Response::error('Cannot delete department while a placement officer is assigned. Remove the officer first.', 409);
+        if ((new PlacementOfficerModel())->findAllByDepartment($id) !== []) {
+            Response::error('Cannot delete department while placement officers are assigned. Remove them first.', 409);
         }
         $model = new DepartmentModel();
         if (!$model->delete($id)) {
@@ -2646,18 +2647,13 @@ final class AdminController
             throw new \InvalidArgumentException('departmentId is required when creating a placement officer.');
         }
 
-        $poModel = new PlacementOfficerModel();
-        $existingDept = $poModel->findByDepartment($deptId);
-        if ($existingDept && (string) ($existingDept['userId'] ?? '') !== (string) Security::toObjectId($userId)) {
-            $replacedUserId = (string) ($existingDept['userId'] ?? '');
-            $poModel->deleteByDepartment($deptId);
-            if ($replacedUserId !== '') {
-                $this->demotePlacementOfficerToStaff($replacedUserId, $deptId);
-            }
-        }
-
-        if (!$poModel->findByUserId($userId)) {
-            $poModel->createProfile($userId, $input);
+        $svc = new \PMS\Services\DepartmentPoAssignmentService();
+        try {
+            $svc->assign($deptId, $userId, isset($input['designation']) ? (string) $input['designation'] : null);
+        } catch (\InvalidArgumentException $e) {
+            throw new \InvalidArgumentException($e->getMessage());
+        } catch (\RuntimeException $e) {
+            throw new \RuntimeException($e->getMessage());
         }
     }
 
