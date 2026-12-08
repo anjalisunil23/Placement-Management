@@ -47,21 +47,20 @@ final class VolunteerAssignmentService
         (new PcaOfferLetterService())->expireOutdatedAssignments();
 
         $isAdmin = !empty($ctx['isAdmin']);
-        if (!$isAdmin) {
-            if (empty($ctx['departmentId'])) {
-                Response::forbidden('Your placement officer profile has no department assigned.');
-            }
-            PlacementOfficerContext::assertStudentInDepartment($studentId, $ctx);
+        if (!$isAdmin && empty($ctx['departmentId'])) {
+            Response::forbidden('Your placement officer profile has no department assigned.');
         }
 
-        $studentModel = new StudentModel();
-        $student = $studentModel->findById($studentId)
-            ?? $studentModel->findByUserId($studentId);
+        $student = $this->resolveStudentRef($studentId);
         if (!$student) {
             Response::notFound('Student not found.');
         }
 
         $canonicalStudentId = (string) ($student['_id'] ?? '');
+        if (!$isAdmin) {
+            PlacementOfficerContext::assertStudentInDepartment($canonicalStudentId, $ctx);
+        }
+
         $deptId = (string) ($student['departmentId'] ?? '');
         if ($deptId === '') {
             Response::error('This student has no department assigned.', 422);
@@ -212,6 +211,34 @@ final class VolunteerAssignmentService
         usort($out, static fn ($a, $b) => strcasecmp((string) $a['name'], (string) $b['name']));
 
         return $out;
+    }
+
+    /**
+     * Accept Mongo student id, user id, or admission number from AES directory lists.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function resolveStudentRef(string $ref): ?array
+    {
+        $ref = trim($ref);
+        if ($ref === '') {
+            return null;
+        }
+
+        $model = new StudentModel();
+        if (Security::isValidId($ref)) {
+            $student = $model->findById($ref) ?? $model->findByUserId($ref);
+            if ($student !== null) {
+                return $student;
+            }
+        }
+
+        $byAdm = $model->findByAdmissionRef($ref);
+        if ($byAdm !== null) {
+            return $byAdm;
+        }
+
+        return $model->findByUserId($ref);
     }
 
     private function formatTimestamp(mixed $value): string

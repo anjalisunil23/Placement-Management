@@ -4,6 +4,14 @@
 const AdminApi = {
   id(doc) { return doc?.id || doc?._id || ''; },
 
+  profileStudentId(row) {
+    for (const c of [row?.studentId, row?._id, row?.id]) {
+      const s = String(c || '').trim();
+      if (/^[a-f\d]{24}$/i.test(s)) return s;
+    }
+    return String(row?.studentId || row?._id || '').trim();
+  },
+
   mapUser(u) {
     if (!u) return null;
     return {
@@ -51,7 +59,7 @@ const AdminApi = {
     let placementStatus = 'registered';
     if (isPlaced) placementStatus = 'placed';
     else if (selfPlacement?.status === 'pending') placementStatus = 'pending_placement';
-    const studentId = this.id(row);
+    const studentId = this.profileStudentId(row) || this.id(row);
     // Only treat as a login account when the nested user document is present.
     // Orphan student.userId values (missing users row) must not enable approve/block/delete.
     const nestedUserId = this.id(u);

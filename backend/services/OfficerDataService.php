@@ -2275,7 +2275,11 @@ final class OfficerDataService
                 $row['registrationStatus'] = $isRegistered ? 'registered' : 'non_registered';
                 $row['policyAccepted'] = $isRegistered;
                 if (is_array($local) && ($local['studentId'] ?? '') !== '') {
-                    $row['studentId'] = $local['studentId'];
+                    $sid = (string) $local['studentId'];
+                    $row['studentId'] = $sid;
+                    if (Security::isValidId($sid)) {
+                        $row['_id'] = $sid;
+                    }
                 }
             }
             unset($row);

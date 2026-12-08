@@ -31,6 +31,22 @@ class StudentModel extends BaseModel
         return $this->findOne(['registerNumber' => strtoupper(trim($registerNumber))]);
     }
 
+    /** Resolve by admission / register number (students.registerNumber or payload admno). */
+    public function findByAdmissionRef(string $ref): ?array
+    {
+        $key = strtoupper(trim($ref));
+        if ($key === '') {
+            return null;
+        }
+
+        $student = $this->findByRegisterNumber($key);
+        if ($student !== null) {
+            return $student;
+        }
+
+        return $this->findOne(['admno' => $key]);
+    }
+
     public function deleteByUserId(string $userId): bool
     {
         $profile = $this->findByUserId($userId);

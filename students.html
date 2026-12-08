@@ -911,8 +911,8 @@
 <script src="https://cdn.datatables.net/2.1.8/js/dataTables.min.js"></script>
 <script src="https://cdn.datatables.net/2.1.8/js/dataTables.bootstrap5.min.js"></script>
 <script src="js/staff-api.js?v=20260723perf"></script>
-<script src="js/admin-api.js?v=20261004aessync2"></script>
-<script src="js/officer-api.js?v=20260920pca"></script>
+<script src="js/admin-api.js?v=20261208volunteer"></script>
+<script src="js/officer-api.js?v=20261208volunteer"></script>
 <script src="js/api.js?v=20260926sync"></script>
 <script src="js/app.js?v=20261025navsec"></script>
 <script>
@@ -2642,7 +2642,13 @@ function isStudentVolunteer(s) {
 }
 
 function studentRefForVolunteer(s) {
-  return String(s?.studentId || s?.id || s?.userId || '').trim();
+  const sid = String(s?.studentId || '').trim();
+  if (/^[a-f\d]{24}$/i.test(sid)) return sid;
+  const oid = String(s?.id || '').trim();
+  if (/^[a-f\d]{24}$/i.test(oid)) return oid;
+  const uid = String(s?.userId || '').trim();
+  if (/^[a-f\d]{24}$/i.test(uid)) return uid;
+  return String(s?.registerNumber || s?.admno || sid || oid || uid || '').trim();
 }
 
 function filteredVolunteers() {

@@ -4,6 +4,14 @@
 const OfficerApi = {
   id(doc) { return doc?.id || doc?._id || ''; },
 
+  profileStudentId(row) {
+    for (const c of [row?.studentId, row?._id, row?.id]) {
+      const s = String(c || '').trim();
+      if (/^[a-f\d]{24}$/i.test(s)) return s;
+    }
+    return String(row?.studentId || row?._id || '').trim();
+  },
+
   mapStudentRow(row) {
     const u = row.user || {};
     const dept = row.department || {};
@@ -18,7 +26,7 @@ const OfficerApi = {
     const personal = row.personal || {};
     const email = u.email || '';
     const isCollege = /@(students\.)?amaljyothi\.ac\.in$/i.test(email) || /\.ajce\.in$/i.test(email);
-    const studentId = OfficerApi.id(row);
+    const studentId = OfficerApi.profileStudentId(row) || OfficerApi.id(row);
     const nestedUserId = OfficerApi.id(u);
     const userId = nestedUserId || null;
     const hasLogin = !!(userId && /^[a-f\d]{24}$/i.test(userId));
